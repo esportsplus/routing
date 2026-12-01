@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@esportsplus/reactivity':
-        specifier: ^0.43.0
-        version: 0.43.0
+        specifier: ^0.43.3
+        version: 0.43.3
       '@esportsplus/utilities':
         specifier: ^0.28.8
         version: 0.28.8
@@ -45,8 +45,8 @@ packages:
   '@emnapi/wasi-threads@1.2.0':
     resolution: {integrity: sha512-N10dEJNSsUx41Z6pZsXU8FjPjpBEplgH24sfkmITrBED1/U2Esum9F3lfLrMjKHHjmi557zQn7kR9R+XWXu5Rg==}
 
-  '@esportsplus/reactivity@0.43.0':
-    resolution: {integrity: sha512-OFcQ/GPnYhj7VmSWtYndtTmEMn7IbroBd8xav4KOhbSbd/l76th9Q3+6/HMQBF1y2F90Z/Bvj6XnhaYsYuianA==}
+  '@esportsplus/reactivity@0.43.3':
+    resolution: {integrity: sha512-Lis/dVhLoRm/66uQ/oauecQEuT2MEecGerrp2C01pQuuHDRmS7vu/HEoqcLLdsMliSLrYI6ci2mLIOHiBXW3JA==}
     engines: {node: '>=26'}
 
   '@esportsplus/typescript@0.42.1':
@@ -821,7 +821,7 @@ snapshots:
       tslib: 2.8.1
     optional: true
 
-  '@esportsplus/reactivity@0.43.0':
+  '@esportsplus/reactivity@0.43.3':
     dependencies:
       '@esportsplus/typescript': 0.42.1
       '@esportsplus/utilities': 0.28.8
