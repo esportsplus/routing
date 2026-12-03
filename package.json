@@ -5,7 +5,7 @@
         "@esportsplus/utilities": "^0.28.8"
     },
     "devDependencies": {
-        "@esportsplus/typescript": "^0.42.1",
+        "@esportsplus/typescript": "^0.42.2",
         "@types/node": "^26.6.11",
         "happy-dom": "^21.0.4",
         "oxlint": "^1.95.0",
