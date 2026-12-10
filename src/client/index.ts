@@ -1,4 +1,4 @@
-import { effect, reactive, root } from '@esportsplus/reactivity';
+import { effect, reactive, untrack } from '@esportsplus/reactivity';
 import { PACKAGE_NAME } from './constants';
 import { build, Router } from './router';
 import type { AccumulateRoutes, Group, Middleware, Next, Registry, Request, Route, RouteFactory, UriArguments, ValidateFactories } from './types';
@@ -125,7 +125,9 @@ function middleware<T>(request: Request<T>, router: Router<T, Registry, Group>) 
                 throw new Error(`${PACKAGE_NAME}: route is undefined`);
             }
 
-            return root(() => {
+            // Untracked, so the page doesn't subscribe its caller to what it reads, but still owned by whatever renders
+            // it: a page built with no owner keeps its effects and bindings after it is replaced.
+            return untrack(() => {
                 request.data = {
                     parameters,
                     route
