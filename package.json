@@ -6,7 +6,7 @@
     },
     "devDependencies": {
         "@esportsplus/typescript": "^0.42.2",
-        "@types/node": "^26.6.11",
+        "@types/node": "^26.6.12",
         "happy-dom": "^21.0.4",
         "oxlint": "^1.97.0",
         "oxlint-tsgolint": "^7.0.2009",
