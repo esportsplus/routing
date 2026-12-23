@@ -34,32 +34,21 @@ describe('Node', () => {
             expect(aboutNode?.static?.get('team')?.route).toBe(r);
         });
 
-        it('adds parameter path and creates parameter child with correct name', () => {
+        it.each([
+            { kind: 'parameter', name: 'id', path: 'users/:id', segment: 'users' },
+            { kind: 'wildcard', name: 'path', path: 'files/*:path', segment: 'files' }
+        ] as const)('adds $kind path and creates $kind child with correct name', ({ kind, name, path, segment }) => {
             let root = new Node<string>(),
-                r = route('user');
+                r = route(kind);
 
-            root.add('users/:id', r);
+            root.add(path, r);
 
-            let usersNode = root.static?.get('users');
+            let node = root.static?.get(segment);
 
-            expect(usersNode).toBeDefined();
-            expect(usersNode?.parameter).toBeDefined();
-            expect(usersNode?.parameter?.name).toBe('id');
-            expect(usersNode?.parameter?.route).toBe(r);
-        });
-
-        it('adds wildcard path and creates wildcard child with correct name', () => {
-            let root = new Node<string>(),
-                r = route('catchall');
-
-            root.add('files/*:path', r);
-
-            let filesNode = root.static?.get('files');
-
-            expect(filesNode).toBeDefined();
-            expect(filesNode?.wildcard).toBeDefined();
-            expect(filesNode?.wildcard?.name).toBe('path');
-            expect(filesNode?.wildcard?.route).toBe(r);
+            expect(node).toBeDefined();
+            expect(node?.[kind]).toBeDefined();
+            expect(node?.[kind]?.name).toBe(name);
+            expect(node?.[kind]?.route).toBe(r);
         });
 
         it('adds mixed path (static + parameter segments)', () => {

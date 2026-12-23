@@ -368,7 +368,6 @@ export type {
     Middleware,
     Next, NextRegistry,
     Options,
-    PathParamsObject,
     RegisterNames, RegisterPaths,
     Registry,
     Request, Route, Router, RouteFactory, RouteOptions,

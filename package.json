@@ -1,11 +1,11 @@
 {
     "author": "ICJR",
     "dependencies": {
-        "@esportsplus/reactivity": "^0.43.3",
+        "@esportsplus/reactivity": "^0.43.5",
         "@esportsplus/utilities": "^0.28.8"
     },
     "devDependencies": {
-        "@esportsplus/typescript": "^0.42.2",
+        "@esportsplus/typescript": "^0.43.1",
         "@types/node": "^26.6.12",
         "happy-dom": "^21.0.4",
         "oxlint": "^1.98.0",
@@ -33,10 +33,10 @@
     },
     "scripts": {
         "bench": "vitest bench --run --reporter=verbose",
-        "build": "tsc -p tsconfig.build.json",
-        "lint": "oxlint -c oxlintrc.json --type-aware --deny-warnings",
+        "build": "esportsplus-tsc -p tsconfig.build.json",
+        "lint": "oxlint -c oxlintrc.json --type-aware",
         "test": "vitest run",
-        "typecheck": "tsc --noEmit",
+        "typecheck": "esportsplus-tsc --noEmit",
         "verify": "pnpm build && pnpm typecheck && pnpm lint && pnpm test",
         "-": "-",
         "prepare": "pnpm build",

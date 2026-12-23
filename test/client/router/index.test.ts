@@ -290,6 +290,7 @@ describe('Router', () => {
             let result = router.match('GET', '/test');
 
             expect(result.route).toBeDefined();
+            expect(result.route!.path).toBe('/test');
         });
 
         it('registers route for multiple methods', () => {
@@ -301,7 +302,8 @@ describe('Router', () => {
                 postResult = router.match('POST', '/test');
 
             expect(getResult.route).toBeDefined();
-            expect(postResult.route).toBeDefined();
+            expect(getResult.route!.path).toBe('/test');
+            expect(postResult.route).toBe(getResult.route);
         });
 
         it('expands optional parameters', () => {
@@ -477,6 +479,7 @@ describe('Router', () => {
             let result = router.match('GET', '/api/users');
 
             expect(result.route).toBeDefined();
+            expect(result.route!.path).toBe('/api/users');
         });
 
         it('cascades middleware to child routes', () => {
@@ -536,6 +539,7 @@ describe('Router', () => {
             let result = router.match('GET', '/api/v1/users');
 
             expect(result.route).toBeDefined();
+            expect(result.route!.path).toBe('/api/v1/users');
         });
     });
 
