@@ -4,7 +4,9 @@ import { build, Router } from './router';
 import type { AccumulateRoutes, Group, Middleware, Next, Registry, Request, Route, RouteFactory, UriArguments, ValidateFactories } from './types';
 
 
-let requests: Omit<Request<unknown>, 'data' | 'subdomain'>[] = [];
+let query: Record<string, string> = {},
+    requests: Omit<Request<unknown>, 'data' | 'subdomain'>[] = [],
+    search = '';
 
 
 function back() {
@@ -16,28 +18,28 @@ function forward() {
 }
 
 function href<T>() {
-    let location = window.location,
-        request = {
-            hostname: location.hostname,
-            href: location.href,
-            method: 'GET',
-            origin: location.origin,
-            path: location.pathname || '/',
-            port: location.port,
-            protocol: location.protocol,
-            query: {} as Record<string, string>
-        };
+    let location = window.location;
 
-    if (location.search) {
-        let params = new URLSearchParams(location.search),
-            query = request.query;
+    // Kept while the search is unchanged, so navigating to another path doesn't rerun what reads the query
+    if (location.search !== search) {
+        query = {};
+        search = location.search;
 
-        for (let [key, value] of params.entries()) {
+        for (let [key, value] of new URLSearchParams(search).entries()) {
             query[key] = value;
         }
     }
 
-    return request as Request<T>;
+    return {
+        hostname: location.hostname,
+        href: location.href,
+        method: 'GET',
+        origin: location.origin,
+        path: location.pathname || '/',
+        port: location.port,
+        protocol: location.protocol,
+        query
+    } as Request<T>;
 }
 
 function listener(event: MouseEvent) {
@@ -66,11 +68,13 @@ function match<T>(request: Request<T>, router: Router<T, Registry, Group>, subdo
             subdomains = router.subdomains;
 
         for (let i = 0, n = subdomains.length; i < n; i++) {
-            if (!hostname.startsWith(subdomains[i] + '.')) {
+            let value = subdomains[i];
+
+            if (hostname[value.length] !== '.' || !hostname.startsWith(value)) {
                 continue;
             }
 
-            subdomain = subdomains[i];
+            subdomain = value;
             request.subdomain = subdomain;
             break;
         }
@@ -80,14 +84,8 @@ function match<T>(request: Request<T>, router: Router<T, Registry, Group>, subdo
 }
 
 function middleware<T>(request: Request<T>, router: Router<T, Registry, Group>) {
-    let stages: Middleware<T>[] = [];
-
     function host(...middleware: Middleware<T>[]) {
-        for (let i = 0, n = middleware.length; i < n; i++) {
-            stages.push( middleware[i] );
-        }
-
-        return build(stages)(request);
+        return build(middleware)(request);
     };
 
     host.dispatch = (request: Request<T>) => {

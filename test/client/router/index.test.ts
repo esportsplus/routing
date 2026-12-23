@@ -98,6 +98,186 @@ describe('Router', () => {
             expect(result.route!.path).toBe('/users/all');
             expect(result.route!.handler({} as Request<string>)).toBe('static');
         });
+
+        it('does not mistake inherited properties for static routes', () => {
+            let router = new Router<string>();
+
+            router.get({ path: '/a', responder: responder('a') });
+
+            for (let path of ['__proto__', 'constructor', 'hasOwnProperty', 'toString']) {
+                expect(router.match('GET', path)).toEqual({ parameters: undefined, route: undefined });
+                expect(router.match('GET', '/' + path)).toEqual({ parameters: undefined, route: undefined });
+            }
+
+            router.get({ path: '/__proto__', responder: responder('proto') });
+            router.get({ path: '/:name', responder: responder('name') });
+
+            expect(router.match('GET', '/__proto__').route!.path).toBe('/__proto__');
+            expect(router.match('GET', '/toString').parameters).toEqual({ name: 'toString' });
+        });
+
+        it('reads the static routes once, without a separate existence check', () => {
+            let reads: string[] = [],
+                router = new Router<string>();
+
+            router.get({ path: '/:id', responder: responder('id') });
+
+            let bucket = router.bucket['GET'][''];
+
+            bucket.static = new Proxy(bucket.static, {
+                get: (target, key: string) => {
+                    reads.push('get ' + key);
+
+                    return target[key];
+                },
+                has: (target, key: string) => {
+                    reads.push('has ' + key);
+
+                    return key in target;
+                }
+            });
+
+            expect(router.match('GET', '/1').parameters).toEqual({ id: '1' });
+            expect(reads).toEqual(['get /1']);
+        });
+
+        it('returns from a static segment to a parameter', () => {
+            let router = new Router<string>();
+
+            router.get({ path: '/u/all/:x/z', responder: responder('all') });
+            router.get({ path: '/u/:id/edit', responder: responder('edit') });
+
+            let result = router.match('GET', '/u/all/edit');
+
+            expect(result.route?.path).toBe('/u/:id/edit');
+            expect(result.parameters).toEqual({ id: 'all' });
+        });
+
+        it('returns from a static segment to a parameter with a catch-all registered', () => {
+            let router = new Router<string>();
+
+            router.get({ path: '/*:rest', responder: responder('rest') });
+            router.get({ path: '/u/all/:x/z', responder: responder('all') });
+            router.get({ path: '/u/:id/edit', responder: responder('edit') });
+
+            let result = router.match('GET', '/u/all/edit');
+
+            expect(result.route?.path).toBe('/u/:id/edit');
+            expect(result.parameters).toEqual({ id: 'all' });
+            expect(router.match('GET', '/u/all/nope').parameters).toEqual({ rest: 'u/all/nope' });
+        });
+    });
+
+
+    describe('parameter encoding', () => {
+        function create() {
+            return new Router<string>()
+                .get({ name: 'files', path: '/files/*:path', responder: responder('files') })
+                .get({ name: 'user', path: '/users/:id/?:tab', responder: responder('user') });
+        }
+
+        it('encodes values in uri()', () => {
+            let router = create();
+
+            expect(router.uri('user', { id: 'a/b?c#d%e f' })).toBe('/users/a%2Fb%3Fc%23d%25e%20f');
+            expect(router.uri('user', { id: 'é', tab: '日本' })).toBe('/users/%C3%A9/%E6%97%A5%E6%9C%AC');
+            expect(router.uri('user', { id: 1.5 })).toBe('/users/1.5');
+            expect(router.uri('files', { path: 'a b/c?d' })).toBe('/files/a%20b/c%3Fd');
+            expect(router.uri('files', { path: ['a b', 'c/d', '%2F'] })).toBe('/files/a%20b/c/d/%252F');
+        });
+
+        it('encodes a lone surrogate as U+FFFD', () => {
+            let router = create();
+
+            expect(router.uri('user', { id: 'a\ud83d', tab: '\ude42' })).toBe('/users/a%EF%BF%BD/%EF%BF%BD');
+            expect(router.uri('files', { path: ['\ud83d/b', '🙂'] })).toBe('/files/%EF%BF%BD/b/%F0%9F%99%82');
+        });
+
+        it('reads only own properties of the values', () => {
+            let router = new Router<string>()
+                    .get({ name: 'optional', path: '/o/?:constructor/?:toString', responder: responder('optional') })
+                    .get({ name: 'required', path: '/r/:constructor/x', responder: responder('required') })
+                    .get({ name: 'wildcard', path: '/w/*:valueOf', responder: responder('wildcard') }),
+                { uri } = router as unknown as { uri: (name: string, values?: unknown) => string };
+
+            for (let values of [undefined, {}, Object.create({ constructor: 'inherited' })]) {
+                expect(uri.call(router, 'optional', values)).toBe('/o');
+                expect(uri.call(router, 'required', values)).toBe('/r//x');
+                expect(uri.call(router, 'wildcard', values)).toBe('/w/');
+            }
+
+            expect(uri.call(router, 'optional', { constructor: 'a', toString: 'b' })).toBe('/o/a/b');
+            expect(uri.call(router, 'wildcard', Object.assign(Object.create(null), { valueOf: ['a', 'b'] }))).toBe('/w/a/b');
+        });
+
+        it('decodes parameters in match()', () => {
+            let router = create();
+
+            expect(router.match('GET', '/users/a%2Fb').parameters).toEqual({ id: 'a/b' });
+            expect(router.match('GET', '/users/a+b/%C3%A9').parameters).toEqual({ id: 'a+b', tab: 'é' });
+            expect(router.match('GET', '/users/%252F').parameters).toEqual({ id: '%2F' });
+            expect(router.match('GET', '/files/a%20b/c%3Fd').parameters).toEqual({ path: 'a b/c?d' });
+        });
+
+        it('keeps the raw text of a malformed sequence', () => {
+            let router = create();
+
+            expect(router.match('GET', '/users/%E0%A4%A').parameters).toEqual({ id: '%E0%A4%A' });
+            expect(router.match('GET', '/users/%/%41').parameters).toEqual({ id: '%', tab: 'A' });
+            expect(router.match('GET', '/files/%41/%').parameters).toEqual({ path: '%41/%' });
+        });
+
+        it('leaves static segments as they are', () => {
+            let router = new Router<string>();
+
+            router.get({ name: 'cafe', path: '/café/:id', responder: responder('cafe') });
+
+            expect((router as unknown as { uri: (name: string, input: unknown) => string }).uri('cafe', { id: 'é' })).toBe('/café/%C3%A9');
+            expect(router.match('GET', '/café/1').parameters).toEqual({ id: '1' });
+            expect(router.match('GET', '/caf%C3%A9/1').route).toBeUndefined();
+        });
+
+        it('round-trips random values', () => {
+            let characters = ['/', '?', '#', '%', ' ', '+', '&', '=', ':', '*', '.', '"', '\\', '\n', '\0', 'a', 'Z', '0', '%2F', '%E0', 'é', '日', '🙂', '\u202e', '__proto__'],
+                router = create(),
+                seed = 1;
+
+            function random(n: number) {
+                seed = (seed * 48271) % 2147483647;
+
+                return seed % n;
+            }
+
+            for (let i = 0; i < 5000; i++) {
+                let [id, tab, path] = Array.from({ length: 3 }, () => Array.from({ length: 1 + random(8) }, () => characters[random(characters.length)]).join('')),
+                    user = router.uri('user', { id, tab }),
+                    parameters = router.match('GET', user).parameters as { id: string; tab: string };
+
+                expect(parameters).toEqual({ id, tab });
+                expect(router.uri('user', parameters)).toBe(user);
+
+                // A trailing slash is not part of a path
+                path = path.replace(/\/+$/, '') || 'x';
+
+                let files = router.uri('files', { path }),
+                    rest = router.match('GET', files).parameters as { path: string };
+
+                expect(rest).toEqual({ path });
+                expect(router.uri('files', rest)).toBe(files);
+            }
+        });
+
+        it('rejects a parameter named __proto__ and registers nothing', () => {
+            let router = new Router<string>();
+
+            for (let path of ['/p/:__proto__', '/p/?:__proto__/x', '/p/*:__proto__']) {
+                expect(() => router.get({ name: 'p', path: path as string, responder: responder('p') })).toThrow('__proto__');
+            }
+
+            expect(router.bucket).toEqual({});
+            expect(router.routes).toEqual({});
+            expect(() => router.get({ path: '/p/:__proto__x/*/__proto__', responder: responder('p') })).not.toThrow();
+        });
     });
 
 

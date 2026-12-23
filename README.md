@@ -120,6 +120,21 @@ const apiRoutes = (r: Router<Response>) => r
 .get({ name: 'files', path: '/files/*:path', responder })
 ```
 
+A parameter cannot be named `__proto__`; registering one throws.
+
+`uri()` and `redirect()` encode each parameter value with `encodeURIComponent`, and matching decodes it again, so pass and read plain values:
+
+```typescript
+app.uri('user', { id: 'a/b?' });          // '/users/a%2Fb%3F'
+app.uri('files', { path: 'my docs/a.txt' }); // '/files/my%20docs/a.txt'
+
+// At /users/a%2Fb%3F
+request.data.parameters; // { id: 'a/b?' }
+request.path;            // '/users/a%2Fb%3F', as in the address bar
+```
+
+A wildcard keeps its slashes. A value with a malformed sequence, such as `%E0%A4%A`, is passed on undecoded. Static segments are compared with the address bar as they are, so write `/caf%C3%A9` rather than `/café`. Half of a surrogate pair becomes U+FFFD, as in a browser. Two kinds of values do not survive a real URL: browsers resolve the segments `.` and `..`, and an empty value or a trailing slash is removed with the path's trailing slash.
+
 ### Subdomain Routing
 
 ```typescript
@@ -136,7 +151,9 @@ const adminRoutes = (r: Router<Response>) => r
 
 ## Compile-time route checks
 
-Route names, paths, and subdomains should be string literals. Literal routes are checked while compiling: duplicate names and method/path shapes, conflicting parameter names, unknown route names, and missing required URI parameters are errors rather than runtime throws. Use an expression-body `routes()` callback, as above, so routes declared in a group remain visible to the type registry.
+Route names, paths, and subdomains should be string literals. Literal routes are checked while compiling: duplicate names and method/path shapes, conflicting parameter names (for `on()`, with any of its methods), unknown route names, and missing required URI parameters are errors rather than runtime throws. Use an expression-body `routes()` callback, as above, so routes declared in a group remain visible to the type registry.
+
+A group's `path` must start with `/`. When it is not a literal (typed `string` or `string | undefined`, for example), routes in the group are not checked for duplicate paths or conflicting parameter names, and `uri()` asks only for the parameters in the part of the path that is known. The same goes for a route whose own `path` or `subdomain`, or whose group's `subdomain`, is not a literal; below a group `name` that is not one, route names are not checked for duplicates.
 
 Annotate the factory parameter, not the factory: `(r: Router<Response>) => r.get(...)`. Annotating a factory as `RouteFactory<Response>` widens its route registry, so named-route and parameter inference is no longer retained.
 
@@ -178,7 +195,9 @@ type Route<T> = {
 2. **Parameters** - dynamic segments (`/users/:id`)
 3. **Wildcards** - catch-all (`/files/*:path`)
 
-Static paths always take precedence over parameterized paths for the same position.
+The order applies at each position, from left to right, and everything below a static segment is tried before the parameter beside it. If the static branch leads nowhere, the parameter is next: with `/users/all/:x/log` and `/users/:id/edit`, `/users/all/edit` matches the second route.
+
+A wildcard only catches what nothing more specific at its position fits, so a catch-all such as `/*:rest` does not change the example above. A wildcard below a static segment still comes before the parameter beside that segment: with `/users/all/*:rest` registered as well, `/users/all/edit` matches the wildcard.
 
 ## History-Based Navigation
 

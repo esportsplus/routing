@@ -3,13 +3,13 @@ import type { PACKAGE_NAME } from './constants';
 import type { Router } from './router';
 
 
-type AccumulateRoutes<Factories extends readonly RouteFactory<T>[], T> =
+type AccumulateRoutes<Factories extends readonly RouteFactory<T>[], T, Acc extends Registry = { names: {}; paths: never }> =
     Factories extends readonly [infer F extends RouteFactory<T>, ...infer Rest extends readonly RouteFactory<T>[]]
-        ? MergeRegistry<RegistryOf<F>, AccumulateRoutes<Rest, T>>
-        : { names: {}; paths: never };
+        ? AccumulateRoutes<Rest, T, MergeRegistry<Acc, RegistryOf<F>>>
+        : Acc;
 
 type Bucket<Method extends string, Sub extends string> =
-    `${Method}|${Uppercase<Sub extends 'www' ? '' : Sub>}`;
+    `${Uppercase<Method>}|${Uppercase<Sub extends 'www' ? '' : Sub>}`;
 
 type Cmp<A extends string, B extends string> =
     A extends `:${infer AN}`
@@ -21,6 +21,14 @@ type Cmp<A extends string, B extends string> =
                 : B extends `*:${string}`
                     ? 'diverge'
                     : Eq<A, B> extends true ? 'align' : 'diverge';
+
+// The new paths that share everything before one of their parameters with a registered path that names it differently.
+// Intersecting with a template literal filters the registered paths without instantiating a type for each, so only these
+// few need the pairwise walk in PathsConflict.
+type ConflictCandidates<Added extends string, Paths extends string> =
+    Added extends `${infer Bk}|/${infer P}`
+        ? HasRenamedParam<`/${P}`, Paths, `${Bk}|`> extends true ? Added : never
+        : Added;
 
 type ConflictWalk<E extends string, N extends string> =
     E extends `/${infer ES}/${infer ER}`
@@ -61,11 +69,11 @@ type EraseSeg<Seg extends string> =
 type Expand<Path extends string, Acc extends string = ''> =
     Path extends `/${infer Seg}/${infer Rest}`
         ? Seg extends `?:${infer N}`
-            ? Acc | Expand<`/${Rest}`, `${Acc}/:${N}`>
+            ? OrRoot<Acc> | Expand<`/${Rest}`, `${Acc}/:${N}`>
             : Expand<`/${Rest}`, `${Acc}/${Seg}`>
         : Path extends `/${infer Seg}`
             ? Seg extends `?:${infer N}`
-                ? Acc | `${Acc}/:${N}`
+                ? OrRoot<Acc> | `${Acc}/:${N}`
                 : `${Acc}/${Seg}`
             : Acc;
 
@@ -96,22 +104,57 @@ type FullPath<TGroup extends Group, Path extends string> = `${TGroup['path']}${P
 
 type Group = { name: string; path: string; subdomain: string };
 
+// '' stands for a path that is left out, so one typed 'string | undefined' becomes string
+type GroupPath<G extends Partial<Group>> =
+    G extends { path?: infer Path } ? Path extends string ? Path : '' : '';
+
+type HasRenamedParam<Path extends string, Paths extends string, Prefix extends string> =
+    Path extends `/${infer Seg}/${infer Rest}`
+        ? IsRenamedParam<Paths, Prefix, Seg> extends true
+            ? true
+            : HasRenamedParam<`/${Rest}`, Paths, `${Prefix}/${Seg}`>
+        : Path extends `/${infer Seg}`
+            ? IsRenamedParam<Paths, Prefix, Seg>
+            : false;
+
+// Intersected with the option it rejects. A string there would reduce the option to never, and TypeScript would not print it.
+type Invalid<Message extends string> = { error: Message };
+
+// Whether a full path, with its subdomain appended, is a literal that starts with '/'. Any other can't be compared.
+type IsKnownPath<Path extends string> =
+    Path extends `/${string}` ? IsLiteral<Path> : false;
+
+// Template literal types are index signatures in a record, as is string
+type IsLiteral<Path extends string> = {} extends Record<Path, 1> ? false : true;
+
+type IsRenamedParam<Paths extends string, Prefix extends string, Seg extends string> =
+    Seg extends `:${string}` | `*:${string}`
+        ? [Paths & `${Prefix}/${Seg extends `:${string}` ? ':' : '*:'}${string}`] extends [`${Prefix}/${Seg}` | `${Prefix}/${Seg}/${string}`]
+            ? false
+            : true
+        : false;
+
 type MergeGroup<TGroup extends Group, G extends Partial<Group>> = {
-    name: `${TGroup['name']}${G extends { name: infer N extends string } ? N : ''}`;
-    path: `${TGroup['path']}${G extends { path: infer P extends string } ? P : ''}`;
-    subdomain: G extends { subdomain: infer S extends string }
-        ? '' extends S ? TGroup['subdomain'] : S
-        : TGroup['subdomain'];
+    name: `${TGroup['name']}${G extends { name?: infer N } ? N extends string ? N : '' : ''}`;
+    path: `${TGroup['path']}${GroupPath<G>}`;
+    subdomain: (G extends { subdomain?: infer S } ? S extends string ? S : '' : '') extends infer S extends string
+        ? string extends S ? S : '' extends S ? TGroup['subdomain'] : S
+        : never;
 };
 
-type MergeRegistry<A extends Registry, B extends Registry> = {
-    names: A['names'] & B['names'];
-    paths: A['paths'] | B['paths'];
-};
+type MergeRegistry<A extends Registry, B extends Registry> =
+    NextRegistry<A['names'] & B['names'], A['paths'] | B['paths']>['registry'];
 
 type Middleware<T> = NeverAsync<(input: Request<T>, next: Next<T>) => T>;
 
 type Next<T> = NeverAsync<(input: Request<T>) => T>;
+
+// Written inline at each use, the inner object type would hold on to the registry it extends: a chain of routes nests one
+// level per route and exceeds the compiler's instantiation depth at ~95. Alias arguments are resolved on every step
+// instead. Callers read 'registry' so that the alias name stays out of consumers' error messages.
+type NextRegistry<Names extends Registry['names'], Paths extends string> = {
+    registry: { names: Names; paths: Paths };
+};
 
 type NormalSeg<Seg extends string> =
     Seg extends `:${string}` ? '/:' : Seg extends `*:${string}` ? '/*' : `/${Seg}`;
@@ -123,17 +166,27 @@ type Options<T> = {
     subdomain?: string;
 };
 
+type OrRoot<Path extends string> = Path extends '' ? '/' : Path;
+
 type ParamConflict<TRegistry extends Registry, TGroup extends Group, Method extends string, Sub extends string, Path extends string> =
     string extends Method
         ? ''
-        : PathsConflict<`${Bucket<Method, Sub extends '' ? TGroup['subdomain'] : Sub>}|${Expand<FullPath<TGroup, Path>>}`, TRegistry['paths']> extends true
-                ? `${typeof PACKAGE_NAME}: parameter name at path '${FullPath<TGroup, Path>}' conflicts with an existing route`
+        : PathsConflict<ConflictCandidates<`${Bucket<Method, Sub extends '' ? TGroup['subdomain'] : Sub>}|${Expand<FullPath<TGroup, Path>>}`, TRegistry['paths']>, TRegistry['paths']> extends true
+                ? `${typeof PACKAGE_NAME}: parameter name at path '${FullPath<TGroup, Path>}' conflicts with an existing route for ${Method}`
             : '';
 
 type PathParamsObject<Path extends string> =
     { [K in ExtractRequiredParams<Path>]: string | number } &
     { [K in ExtractOptionalParams<Path>]?: string | number } &
     { [K in ExtractWildcardParams<Path>]: string | number | (string | number)[] };
+
+// The message for each of the methods that the path conflicts for
+type PathError<TRegistry extends Registry, TGroup extends Group, Method extends string, Sub extends string, Path extends string> =
+    Method extends Method
+        ? DuplicatePath<TRegistry, TGroup, Method, Sub, Path> extends ''
+            ? Exclude<ParamConflict<TRegistry, TGroup, Method, Sub, Path>, ''>
+            : DuplicatePath<TRegistry, TGroup, Method, Sub, Path>
+        : never;
 
 type PathsConflict<A extends string, B extends string> =
     (A extends A
@@ -156,9 +209,9 @@ type RegisterNames<TGroup extends Group, Name extends string, Path extends strin
 type RegisterPaths<TGroup extends Group, Method extends string, Sub extends string, Path extends string> =
     string extends Method
         ? never
-        : string extends Path
-            ? never
-            : `${Bucket<Method, Sub>}|${Expand<FullPath<TGroup, Path>>}`;
+        : IsKnownPath<`${FullPath<TGroup, Path>}${Sub}`> extends true
+            ? `${Bucket<Method, Sub>}|${Expand<FullPath<TGroup, Path>>}`
+            : never;
 
 type Registry = {
     names: Record<string, { path: string }>;
@@ -166,9 +219,9 @@ type Registry = {
 };
 
 type RegistryConflict<A extends Registry, B extends Registry> =
-    keyof A['names'] & keyof B['names'] extends never
+    SharedNames<A['names'], B['names']> extends never
         ? Extract<ShapeKeysOfPaths<A['paths']>, ShapeKeysOfPaths<B['paths']>> extends never
-            ? PathsConflict<A['paths'], B['paths']> extends true
+            ? PathsConflict<ConflictCandidates<B['paths'], A['paths']>, A['paths']> extends true
                 ? `${typeof PACKAGE_NAME}: parameter name conflicts between route factories`
                 : ''
             : `${typeof PACKAGE_NAME}: duplicate path between route factories`
@@ -232,32 +285,40 @@ type SegmentsSyntax<Path extends string> =
 type Shape<Path extends string, Acc extends string = ''> =
     Path extends `/${infer Seg}/${infer Rest}`
         ? Seg extends `?:${string}`
-            ? Acc | Shape<`/${Rest}`, `${Acc}/:`>
+            ? OrRoot<Acc> | Shape<`/${Rest}`, `${Acc}/:`>
             : Shape<`/${Rest}`, `${Acc}${NormalSeg<Seg>}`>
         : Path extends `/${infer Seg}`
             ? Seg extends `?:${string}`
-                ? Acc | `${Acc}/:`
+                ? OrRoot<Acc> | `${Acc}/:`
                 : `${Acc}${NormalSeg<Seg>}`
             : Acc;
 
 type ShapeKeysOfPaths<Paths extends string> =
     Paths extends `${infer B}|/${infer P}` ? `${B}|${EraseNames<`/${P}`>}` : never;
 
+// The names in both. One below a group whose name isn't known is an index signature, which can't be compared.
+type SharedNames<A, B, Name = keyof A & keyof B> =
+    Name extends string
+        ? [IsLiteral<Name>, A, B] extends [true, Record<Name, unknown>, Record<Name, unknown>] ? Name : never
+        : never;
+
 type SyntaxError<Path extends string> =
     Path extends `/${string}`
         ? SegmentsSyntax<Path>
         : `${typeof PACKAGE_NAME}: path '${Path}' must start with '/'`;
 
+// Reads the path from its first '/', as the path of a group in front of it may not be known
 type UriArguments<TRegistry extends Registry, Name extends keyof TRegistry['names']> =
-    TRegistry['names'][Name]['path'] extends infer P extends string
-        ? [ExtractRequiredParams<P>] extends [never]
-            ? [ExtractWildcardParams<P>] extends [never]
-                ? [ExtractOptionalParams<P>] extends [never]
-                    ? []
-                    : [params?: PathParamsObject<P>]
-                : [params: PathParamsObject<P>]
-            : [params: PathParamsObject<P>]
+    TRegistry['names'][Name]['path'] extends `${string}/${infer Rest}`
+        ? UriParameters<`/${Rest}`>
         : [];
+
+type UriParameters<P extends string> =
+    [ExtractRequiredParams<P> | ExtractWildcardParams<P>] extends [never]
+        ? [ExtractOptionalParams<P>] extends [never]
+            ? []
+            : [params?: PathParamsObject<P>]
+        : [params: PathParamsObject<P>];
 
 type ValidateFactories<Factories extends readonly RouteFactory<T>[], T, Acc extends Registry = { names: {}; paths: never }> =
     number extends Factories['length']
@@ -268,40 +329,49 @@ type ValidateFactories<Factories extends readonly RouteFactory<T>[], T, Acc exte
                 : [Factory & RegistryConflict<Acc, RegistryOf<Factory>>, ...Rest]
             : [];
 
+type ValidateGroupPath<G extends Partial<Group>> =
+    G extends { path: infer Path extends string }
+        ? Path extends ''
+            ? Path
+            : IsLiteral<Path> extends true
+                ? SyntaxError<Path> extends '' ? Path : Invalid<SyntaxError<Path>>
+                : Path
+        : string;
+
 type ValidateName<TRegistry extends Registry, TGroup extends Group, Name extends string> =
-    string extends Name
+    IsLiteral<FullName<TGroup, Name>> extends false
         ? Name
         : Name extends ''
             ? Name
-            : FullName<TGroup, Name> extends keyof TRegistry['names']
-                ? `${typeof PACKAGE_NAME}: route name '${FullName<TGroup, Name>}' is already in use`
+            // Not 'keyof', which a name below a group whose name isn't known would match as an index signature
+            : TRegistry['names'] extends Record<FullName<TGroup, Name>, unknown>
+                ? Invalid<`${typeof PACKAGE_NAME}: route name '${FullName<TGroup, Name>}' is already in use`>
                 : Name;
 
 type ValidatePath<TRegistry extends Registry, TGroup extends Group, Method extends string, Sub extends string, Path extends string> =
-    Method extends Method
-        ? string extends Path
-            ? Path
-            : SyntaxError<Path> extends ''
-                ? DuplicatePath<TRegistry, TGroup, Method, Sub, Path> extends ''
-                    ? ParamConflict<TRegistry, TGroup, Method, Sub, Path> extends ''
-                        ? Path
-                        : ParamConflict<TRegistry, TGroup, Method, Sub, Path>
-                    : DuplicatePath<TRegistry, TGroup, Method, Sub, Path>
-                : SyntaxError<Path>
-        : never;
+    string extends Path
+        ? Path
+        : SyntaxError<Path> extends ''
+            ? IsKnownPath<`${FullPath<TGroup, Path>}${Sub extends '' ? TGroup['subdomain'] : Sub}`> extends true
+                // Inferred, so that a long chain of routes is not compared a second time for the message
+                ? PathError<TRegistry, TGroup, Method, Sub, Path> extends infer Message extends string
+                    ? [Message] extends [never] ? Path : Invalid<Message>
+                    : never
+                : Path
+            : Invalid<SyntaxError<Path>>;
 
 
 export type {
     AccumulateRoutes,
-    Group,
+    Group, GroupPath,
     MergeGroup,
     Middleware,
-    Next,
+    Next, NextRegistry,
     Options,
     PathParamsObject,
     RegisterNames, RegisterPaths,
     Registry,
     Request, Route, Router, RouteFactory, RouteOptions,
     UriArguments,
-    ValidateFactories, ValidateName, ValidatePath
+    ValidateFactories, ValidateGroupPath, ValidateName, ValidatePath
 };

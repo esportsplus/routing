@@ -52,3 +52,18 @@ test('Router.uri', async ({ bench }) => {
         })
     );
 });
+
+test('Router registration', async ({ bench }) => {
+    await bench.compare(
+        bench('6 routes', () => {
+            build();
+        }),
+        bench('100 subdomains', () => {
+            let router = new Router<string>();
+
+            for (let i = 0; i < 100; i++) {
+                router.get({ path: '/', responder, subdomain: 'tenant' + i });
+            }
+        })
+    );
+});

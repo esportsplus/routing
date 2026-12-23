@@ -1,6 +1,17 @@
 import { ON_DELETE, ON_GET, ON_POST, ON_PUT, PACKAGE_NAME } from '../constants';
 import { Node } from './node';
-import type { Group, MergeGroup, Middleware, Next, Options, RegisterNames, RegisterPaths, Registry, Request, Route, RouteOptions, UriArguments, ValidateName, ValidatePath } from '../types';
+import type { Group, GroupPath, MergeGroup, Middleware, Next, NextRegistry, Options, RegisterNames, RegisterPaths, Registry, Request, Route, RouteOptions, UriArguments, ValidateGroupPath, ValidateName, ValidatePath } from '../types';
+
+
+// A parameter's symbol and name, or '' and the literal text between parameters
+type Segment = [symbol: string, value: string];
+
+
+// '__proto__' as the name of a parameter, which an object can't hold as a plain property
+const PROTO_PARAMETER = /\/(?::|[*?][^/])__proto__(?:\/|$)/;
+
+// Anything encodeURIComponent changes. Testing first is several times faster than calling it on every value.
+const UNSAFE = /[^\w!'()*.~-]/;
 
 
 const build = <T>(stages: Middleware<T>[]): Next<T> => {
@@ -16,6 +27,44 @@ const build = <T>(stages: Middleware<T>[]): Next<T> => {
     return chain;
 };
 
+function compile(path: string) {
+    let segments: Segment[] = [],
+        start = 0;
+
+    for (let end = 0, i = 0; end !== -1; i = end) {
+        let symbol = path[i + 1];
+
+        end = path.indexOf('/', i + 1);
+
+        if (symbol === ':' || symbol === '*' || symbol === '?') {
+            if (start < i) {
+                segments.push(['', path.slice(start, i)]);
+            }
+
+            start = end === -1 ? path.length : end;
+            segments.push([symbol, path.slice(i + (symbol === ':' ? 2 : 3), start)]);
+        }
+    }
+
+    if (start < path.length) {
+        segments.push(['', path.slice(start)]);
+    }
+
+    return segments;
+}
+
+function encode(value: string | number | undefined) {
+    let text = `${value ?? ''}`;
+
+    return UNSAFE.test(text) ? encodeURIComponent(text.toWellFormed()) : text;
+}
+
+function encodeWildcard(value: string | number | undefined) {
+    let text = encode(value);
+
+    return text.indexOf('%2F') === -1 ? text : text.replaceAll('%2F', '/');
+}
+
 function normalize(path: string) {
     if (path) {
         if (path[0] !== '/') {
@@ -28,6 +77,11 @@ function normalize(path: string) {
     }
 
     return path || '/';
+}
+
+// A parameter can be named like an inherited property, such as 'constructor'
+function own<T>(values: Record<string, T>, name: string) {
+    return Object.hasOwn(values, name) ? values[name] : undefined;
 }
 
 function set<T>(state: { name: string | null; path: string | null; subdomain: string | null }, middleware: Middleware<T>[], options: Options<T> | RouteOptions<T>) {
@@ -59,7 +113,7 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
     bucket: Record<string, Record<string, { root: Node<T>, static: Record<string, Route<T>> }>> = {};
     groups: Options<T>[] = [];
     routes: Record<string, Route<T>> = {};
-    private segments: Record<string, string[] | null> = {};
+    private segments: Record<string, Segment[] | null> = {};
     subdomains: string[] | null = null;
 
 
@@ -121,9 +175,13 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
             path = route.path,
             subdomain = route.subdomain;
 
+        if (path && PROTO_PARAMETER.test(path)) {
+            throw new Error(`${PACKAGE_NAME}: parameter name at path '${path}' must not be '__proto__'`);
+        }
+
         if (route.name) {
             this.routes[route.name] = route;
-            this.segments[route.name] = path ? path.split('/') : null;
+            this.segments[route.name] = path ? compile(path) : null;
         }
 
         if (path) {
@@ -158,8 +216,14 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
             let subdomains = this.subdomains ??= [];
 
             if (subdomains.indexOf(subdomain) === -1) {
-                subdomains.push(subdomain);
-                subdomains.sort((a, b) => b.length - a.length);
+                let i = subdomains.length;
+
+                // Longest first, registration order within a length
+                while (i > 0 && subdomains[i - 1].length < subdomain.length) {
+                    i--;
+                }
+
+                subdomains.splice(i, 0, subdomain);
             }
         }
     }
@@ -169,10 +233,10 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
         options: RouteOptions<T>
             & { name?: Name; path?: Path; subdomain?: Sub }
             & { name?: ValidateName<TRegistry, TGroup, Name>; path?: ValidatePath<TRegistry, TGroup, 'DELETE', Sub, Path> }
-    ): Router<T, {
-        names: TRegistry['names'] & RegisterNames<TGroup, Name, Path>;
-        paths: TRegistry['paths'] | RegisterPaths<TGroup, 'DELETE', Sub extends '' ? TGroup['subdomain'] : Sub, Path>;
-    }, TGroup> {
+    ): Router<T, NextRegistry<
+        TRegistry['names'] & RegisterNames<TGroup, Name, Path>,
+        TRegistry['paths'] | RegisterPaths<TGroup, 'DELETE', Sub extends '' ? TGroup['subdomain'] : Sub, Path>
+    >['registry'], TGroup> {
         this.register(ON_DELETE, options);
         return this.as();
     }
@@ -181,24 +245,24 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
         options: RouteOptions<T>
             & { name?: Name; path?: Path; subdomain?: Sub }
             & { name?: ValidateName<TRegistry, TGroup, Name>; path?: ValidatePath<TRegistry, TGroup, 'GET', Sub, Path> }
-    ): Router<T, {
-        names: TRegistry['names'] & RegisterNames<TGroup, Name, Path>;
-        paths: TRegistry['paths'] | RegisterPaths<TGroup, 'GET', Sub extends '' ? TGroup['subdomain'] : Sub, Path>;
-    }, TGroup> {
+    ): Router<T, NextRegistry<
+        TRegistry['names'] & RegisterNames<TGroup, Name, Path>,
+        TRegistry['paths'] | RegisterPaths<TGroup, 'GET', Sub extends '' ? TGroup['subdomain'] : Sub, Path>
+    >['registry'], TGroup> {
         this.register(ON_GET, options);
         return this.as();
     }
 
-    group<const G extends Partial<Group>>(options: Options<T> & G): {
+    group<const G extends Partial<Group>>(options: Options<T> & G & { path?: ValidateGroupPath<G> }): {
         routes: <R extends { names: Record<string, { path: string }>; paths: string } = TRegistry>(
             fn: (router: Router<T, TRegistry, {
-                name: `${TGroup['name']}${G extends { name: infer N extends string } ? N : ''}`;
-                path: `${TGroup['path']}${G extends { path: infer P extends string } ? P : ''}`;
-                subdomain: G extends { subdomain: infer S extends string } ? '' extends S ? TGroup['subdomain'] : S : TGroup['subdomain'];
+                name: MergeGroup<TGroup, G>['name'];
+                path: `${TGroup['path']}${GroupPath<G>}`;
+                subdomain: MergeGroup<TGroup, G>['subdomain'];
             }>) => Router<T, R, {
-                name: `${TGroup['name']}${G extends { name: infer N extends string } ? N : ''}`;
-                path: `${TGroup['path']}${G extends { path: infer P extends string } ? P : ''}`;
-                subdomain: G extends { subdomain: infer S extends string } ? '' extends S ? TGroup['subdomain'] : S : TGroup['subdomain'];
+                name: MergeGroup<TGroup, G>['name'];
+                path: `${TGroup['path']}${GroupPath<G>}`;
+                subdomain: MergeGroup<TGroup, G>['subdomain'];
             }> | void
         ) => Router<T, R, TGroup>;
     } {
@@ -230,8 +294,11 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
 
         path = normalize(path);
 
-        if (path in bucket.static) {
-            return { route: bucket.static[path] };
+        // Starts with '/', so it can't name an inherited property
+        let route = bucket.static[path];
+
+        if (route) {
+            return { route };
         }
 
         return bucket.root.find(path);
@@ -242,10 +309,10 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
         options: RouteOptions<T>
             & { name?: Name; path?: Path; subdomain?: Sub }
             & { name?: ValidateName<TRegistry, TGroup, Name>; path?: ValidatePath<TRegistry, TGroup, Methods[number], Sub, Path> }
-    ): Router<T, {
-        names: TRegistry['names'] & RegisterNames<TGroup, Name, Path>;
-        paths: TRegistry['paths'] | RegisterPaths<TGroup, Methods[number], Sub extends '' ? TGroup['subdomain'] : Sub, Path>;
-    }, TGroup> {
+    ): Router<T, NextRegistry<
+        TRegistry['names'] & RegisterNames<TGroup, Name, Path>,
+        TRegistry['paths'] | RegisterPaths<TGroup, Methods[number], Sub extends '' ? TGroup['subdomain'] : Sub, Path>
+    >['registry'], TGroup> {
         this.register(methods, options);
         return this.as();
     }
@@ -254,10 +321,10 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
         options: RouteOptions<T>
             & { name?: Name; path?: Path; subdomain?: Sub }
             & { name?: ValidateName<TRegistry, TGroup, Name>; path?: ValidatePath<TRegistry, TGroup, 'POST', Sub, Path> }
-    ): Router<T, {
-        names: TRegistry['names'] & RegisterNames<TGroup, Name, Path>;
-        paths: TRegistry['paths'] | RegisterPaths<TGroup, 'POST', Sub extends '' ? TGroup['subdomain'] : Sub, Path>;
-    }, TGroup> {
+    ): Router<T, NextRegistry<
+        TRegistry['names'] & RegisterNames<TGroup, Name, Path>,
+        TRegistry['paths'] | RegisterPaths<TGroup, 'POST', Sub extends '' ? TGroup['subdomain'] : Sub, Path>
+    >['registry'], TGroup> {
         this.register(ON_POST, options);
         return this.as();
     }
@@ -266,10 +333,10 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
         options: RouteOptions<T>
             & { name?: Name; path?: Path; subdomain?: Sub }
             & { name?: ValidateName<TRegistry, TGroup, Name>; path?: ValidatePath<TRegistry, TGroup, 'PUT', Sub, Path> }
-    ): Router<T, {
-        names: TRegistry['names'] & RegisterNames<TGroup, Name, Path>;
-        paths: TRegistry['paths'] | RegisterPaths<TGroup, 'PUT', Sub extends '' ? TGroup['subdomain'] : Sub, Path>;
-    }, TGroup> {
+    ): Router<T, NextRegistry<
+        TRegistry['names'] & RegisterNames<TGroup, Name, Path>,
+        TRegistry['paths'] | RegisterPaths<TGroup, 'PUT', Sub extends '' ? TGroup['subdomain'] : Sub, Path>
+    >['registry'], TGroup> {
         this.register(ON_PUT, options);
         return this.as();
     }
@@ -279,53 +346,50 @@ class Router<T, TRegistry extends Registry = { names: {}; paths: never }, TGroup
             array = Array.isArray(input),
             named = input as Record<string, string | number | (string | number)[]>,
             positional = input as (string | number)[],
-            resolved: (string | number)[] = [],
             segments = this.segments[name]!,
+            uri = '',
             v = 0;
 
         for (let i = 0, n = segments.length; i < n; i++) {
             let segment = segments[i],
                 symbol = segment[0];
 
-            if (symbol === ':') {
-                resolved.push(array ? positional[v++] : named[segment.slice(1)] as string | number);
-            }
-            else if (symbol === '?') {
-                let value = array ? positional[v++] : named[segment.slice(2)];
-
-                if (value === undefined) {
-                    break;
-                }
-
-                resolved.push(value as string | number);
+            if (symbol === '') {
+                uri += segment[1];
             }
             else if (symbol === '*') {
                 if (array) {
                     for (let n = positional.length; v < n; v++) {
-                        resolved.push(positional[v]);
+                        uri += '/' + encodeWildcard(positional[v]);
                     }
                 }
                 else {
-                    let value = named[segment.slice(2)];
+                    let value = own(named, segment[1]);
 
                     if (Array.isArray(value)) {
                         for (let j = 0, m = value.length; j < m; j++) {
-                            resolved.push(value[j]);
+                            uri += '/' + encodeWildcard(value[j]);
                         }
                     }
                     else {
-                        resolved.push(value as string | number);
+                        uri += '/' + encodeWildcard(value);
                     }
                 }
 
                 break;
             }
             else {
-                resolved.push(segment);
+                let value = (array ? positional[v++] : own(named, segment[1])) as string | number | undefined;
+
+                if (value === undefined && symbol === '?') {
+                    break;
+                }
+
+                uri += '/' + encode(value);
             }
         }
 
-        return resolved.join('/');
+        return uri;
     }
 }
 

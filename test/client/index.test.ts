@@ -119,4 +119,82 @@ describe('client router', () => {
         await Promise.resolve();
         expect(renders).toBe(1);
     });
+
+    it('runs only the stages of the current middleware() call', () => {
+        let app = router((r: Router<string>) => r.get({ name: 'home', path: '/', responder: fallback })),
+            runs: string[] = [],
+            stage = (label: string) => (request: Request<string>, next: (request: Request<string>) => string) => {
+                runs.push(label);
+
+                return next(request);
+            },
+            stages = [stage('a'), () => 'x'];
+
+        expect(app.middleware(...stages)).toBe('x');
+        expect(app.middleware(stage('b'), () => 'y')).toBe('y');
+        expect(app.middleware(...stages)).toBe('x');
+        expect(runs).toEqual(['a', 'b', 'a']);
+        expect(stages.length).toBe(2);
+    });
+
+    it('keeps the query object while the search is unchanged', async () => {
+        setUrl('http://localhost/?a=1&b=2');
+
+        let app = router((r: Router<string>) => r
+                .get({ name: 'home', path: '/', responder: fallback })
+                .get({ name: 'next', path: '/next', responder: fallback })
+            ),
+            reads = 0,
+            request!: Request<string>;
+
+        app.middleware((input) => {
+            request = input;
+
+            return '';
+        });
+
+        root(() => effect(() => {
+            reads += request.query ? 1 : 0;
+        }));
+
+        let query = request.query;
+
+        expect(query).toEqual({ a: '1', b: '2' });
+        expect(reads).toBe(1);
+
+        window.history.pushState(null, '', '/next?a=1&b=2');
+        window.dispatchEvent(new Event('popstate'));
+        await Promise.resolve();
+        expect(request.path).toBe('/next');
+        expect(request.query).toBe(query);
+        expect(reads).toBe(1);
+
+        app.redirect('home');
+        await Promise.resolve();
+        expect(request.query).toEqual({});
+        expect(reads).toBe(2);
+
+        query = request.query;
+        app.redirect('next');
+        await Promise.resolve();
+        expect(request.query).toBe(query);
+        expect(reads).toBe(2);
+    });
+
+    it('round-trips a parameter through the address bar', async () => {
+        let app = router((r: Router<string>) => r.get({
+                name: 'user',
+                path: '/users/:id',
+                responder: (request) => request.data.parameters!.id
+            })),
+            match = app.middleware.match(route());
+
+        for (let id of ['a/b?c#d', '%2F', '100%', 'é 🙂', '%E0%A4%A']) {
+            app.redirect('user', { id });
+            await Promise.resolve();
+            expect(window.location.pathname).toBe('/users/' + encodeURIComponent(id));
+            expect(window.location.search + window.location.hash).toBe('');
+            expect(app.middleware(match, app.middleware.dispatch)).toBe(id);
+        }
+    });
 });
