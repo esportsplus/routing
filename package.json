@@ -8,7 +8,7 @@
         "@esportsplus/typescript": "^0.43.1",
         "@types/node": "^26.6.12",
         "happy-dom": "^21.0.4",
-        "oxlint": "^1.98.0",
+        "oxlint": "^1.99.0",
         "oxlint-tsgolint": "^7.1.2000",
         "vitest": "^5.1.2"
     },
