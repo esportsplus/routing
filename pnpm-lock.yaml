@@ -12,8 +12,8 @@ importers:
         specifier: ^0.44.0
         version: 0.44.0(eslint@10.17.0)(vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.0.2(@types/node@26.6.12)))
       '@esportsplus/utilities':
-        specifier: ^0.28.8
-        version: 0.28.8
+        specifier: ^0.29.1
+        version: 0.29.1
     devDependencies:
       '@esportsplus/typescript':
         specifier: ^0.43.1
@@ -97,6 +97,9 @@ packages:
 
   '@esportsplus/utilities@0.28.8':
     resolution: {integrity: sha512-ScNEcbY5mAzmlsOP8+qTkeZkoD5WJz5r82TY55iFtyhWeX8nztc4GeP9xdpuNArx1C7FQniGxe9E/XjH+ko1IQ==}
+
+  '@esportsplus/utilities@0.29.1':
+    resolution: {integrity: sha512-rlemIbnqZca/Km9iPV1qnsoZdDQb5Gag5ad5mCxu2b/pQYDpEpWTUmkmZzCjev8RrErXSzdncooTjqGW1vilgw==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1227,6 +1230,8 @@ snapshots:
       - vite-plus
 
   '@esportsplus/utilities@0.28.8': {}
+
+  '@esportsplus/utilities@0.29.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:
